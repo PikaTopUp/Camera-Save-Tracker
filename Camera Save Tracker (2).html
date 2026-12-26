@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Camera Save Tracker</title>
+<meta name="claude:search" content="A checklist for tracking which camera videos have been saved for each date, for Hall, Kitchen and Passage. Tick cameras off in a card or table view, watch progress, add dates, and export or import a backup. Dark design with green accents.">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;box-sizing:border-box;background:#060911;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+body{background:#060911;color:#f1f5f9;font-family:Inter,system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+.card{background:rgba(15,23,42,.72);border:1px solid #1e293b;border-radius:1rem}
+.btn{padding:.5rem .8rem;border-radius:.75rem;font-size:.875rem;font-weight:600;background:#1e293b;border:1px solid #334155;cursor:pointer}
+.go{background:#10b981;border-color:#10b981;color:#060911}
+.on{background:rgba(16,185,129,.16);border-color:rgba(16,185,129,.6);color:#6ee7b7;box-shadow:0 0 14px rgba(16,185,129,.28)}
+dialog{background:#0f172a;color:#f1f5f9;border:1px solid #334155;border-radius:1rem;padding:1.5rem;width:min(22rem,92vw)}
+dialog::backdrop{background:rgba(6,9,17,.8)}
+</style>
+</head>
+<body class="min-h-screen antialiased pb-16">
+<div class="max-w-5xl mx-auto px-4 pt-6 space-y-5">
+<header class="flex flex-wrap items-center justify-between gap-3">
+  <div><h1 class="text-2xl sm:text-3xl font-bold">📷 Camera Save Tracker</h1>
+  <p class="text-slate-400 text-sm">18 Dec 2026 – 31 Dec 2026 · Hall, Kitchen &amp; Passage</p></div>
+  <div class="flex gap-2"><button class="btn go" id="add">+ Add Custom Date</button><button class="btn" id="reset">Reset All</button></div>
+</header>
+<section class="card p-3 flex flex-wrap items-center justify-between gap-3">
+  <div class="flex flex-wrap items-center gap-3 text-sm">
+    <label class="flex items-center gap-2 font-semibold cursor-pointer"><input type="checkbox" id="auto" class="w-5 h-5 accent-emerald-500">Auto-Save</label>
+    <span id="status" class="text-xs"></span><button class="btn go" id="saveNow">Save Now</button>
+  </div>
+  <div class="flex gap-2"><button class="btn" id="exp">Export JSON</button><label class="btn">Import JSON<input type="file" id="imp" accept=".json,application/json" class="sr-only"></label></div>
+</section>
+<section class="card p-5">
+  <p class="text-slate-400 text-sm">Overall saved</p>
+  <p class="text-3xl font-extrabold" id="total"></p>
+  <p class="text-xs text-slate-400 mb-4" id="left"></p>
+  <div class="grid sm:grid-cols-3 gap-3" id="bars"></div>
+</section>
+<div class="flex flex-wrap justify-between gap-3">
+  <div class="flex gap-1" id="filters"></div><div class="flex gap-1" id="views"></div>
+</div>
+<main id="list"></main>
+</div>
+<dialog id="addDlg"><h3 class="font-bold text-lg mb-3">Add Custom Date</h3>
+  <input type="date" id="newDate" class="w-full p-3 rounded-xl bg-slate-950 border border-slate-700">
+  <p class="text-rose-400 text-xs mt-2" id="err"></p>
+  <div class="flex justify-end gap-2 mt-4"><button class="btn" data-close>Cancel</button><button class="btn go" id="addOk">Add Date</button></div>
+</dialog>
+<dialog id="resetDlg"><h3 class="font-bold text-lg">Reset all checkmarks?</h3>
+  <p class="text-sm text-slate-400 mt-2">This unchecks all videos and restores the default range (18 Dec – 31 Dec 2026).</p>
+  <div class="flex justify-end gap-2 mt-4"><button class="btn" data-close>Cancel</button><button class="btn" style="background:#f43f5e" id="resetOk">Yes, Reset All</button></div>
+</dialog>
+<script>
+const KEY='camera_save_tracker_v2',OLD='camera_download_tracker_v2';
+const CAMS=['hall','kitchen','passage'],NAMES={hall:'Hall',kitchen:'Kitchen',passage:'Passage'};
+const $=id=>document.getElementById(id);
+const defaults=()=>Array.from({length:14},(_,i)=>({date:`2026-12-${i+18}`,hall:false,kitchen:false,passage:false}));
+let S={dates:defaults(),filter:'all',view:'cards',auto:true,dirty:false,time:'',note:''};
+// Only well-formed dates are accepted, so imported text never reaches the page as markup
+const clean=a=>Array.isArray(a)?a.filter(d=>d&&/^\d{4}-\d{2}-\d{2}$/.test(d.date)).map(d=>({date:d.date,hall:!!d.hall,kitchen:!!d.kitchen,passage:!!d.passage})):[];
+function apply(p){const d=clean(p.dates);if(!d.length)return false;S.dates=d;if(['cards','matrix'].includes(p.view))S.view=p.view;if(typeof p.autoSave==='boolean')S.auto=p.autoSave;return true}
+try{const p=JSON.parse(localStorage.getItem(KEY)||localStorage.getItem(OLD));if(p&&apply(p))S.time=String(p.lastSavedTime||'')}catch(e){}
+function save(force){
+  S.note='';
+  if(!S.auto&&!force){S.dirty=true;return}
+  const time=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+  try{localStorage.setItem(KEY,JSON.stringify({dates:S.dates,view:S.view,autoSave:S.auto,lastSavedTime:time}));S.time=time;S.dirty=false}
+  catch(e){S.dirty=true;S.note='Could not save on this device'}
+}
+const full=d=>CAMS.every(c=>d[c]);
+function info(iso){const [y,m,d]=iso.split('-').map(Number);return new Date(y,m-1,d).toLocaleDateString('en-GB',{weekday:'short',day:'2-digit',month:'short',year:'numeric'})}
+function render(){
+  $('auto').checked=S.auto;$('saveNow').hidden=S.auto&&!S.dirty;
+  $('status').textContent=S.note||(S.dirty?'● Unsaved changes':'● Saved'+(S.time?' • '+S.time:''));
+  $('status').className='text-xs '+(S.dirty||S.note?'text-amber-300':'text-emerald-400');
+  const n=S.dates.length,count=c=>S.dates.filter(d=>d[c]).length,done=CAMS.reduce((t,c)=>t+count(c),0);
+  $('total').textContent=`${done} / ${n*3} (${Math.round(done/(n*3)*100)}%)`;
+  $('left').textContent=done===n*3?'All videos saved! 🎉':`${n*3-done} remaining to save`;
+  $('bars').innerHTML=CAMS.map(c=>`<div><div class="flex justify-between text-sm mb-1"><b>${NAMES[c]}</b><span>${count(c)} / ${n}</span></div><div class="h-2 bg-slate-800 rounded-full overflow-hidden"><div class="h-full bg-emerald-400" style="width:${count(c)/n*100}%"></div></div></div>`).join('');
+  const tabs=(id,key,opts)=>$(id).innerHTML=opts.map(([v,l])=>`<button class="btn ${S[key]===v?'on':''}" data-${key}="${v}">${l}</button>`).join('');
+  tabs('filters','filter',[['all','All'],['pending','Pending'],['done','Done']]);
+  tabs('views','view',[['cards','Cards'],['matrix','Matrix']]);
+  const rows=[...S.dates].sort((a,b)=>a.date.localeCompare(b.date)).filter(d=>S.filter==='all'||full(d)===(S.filter==='done'));
+  const cam=(d,c,label)=>`<button class="btn w-full ${d[c]?'on':''}" data-date="${d.date}" data-cam="${c}" aria-pressed="${d[c]}" aria-label="${NAMES[c]}, ${info(d.date)}">${d[c]?'✓':'☐'}${label?' '+NAMES[c]:''}</button>`;
+  const all=(d,t)=>`<button class="btn !text-xs ${full(d)?'on':''}" data-day="${d.date}">${full(d)?'✓ Done':t}</button>`;
+  if(!rows.length)$('list').innerHTML='<p class="card p-10 text-center text-slate-400">No dates match this filter. Switch tabs to see all dates.</p>';
+  else if(S.view==='cards')$('list').innerHTML=`<div class="grid md:grid-cols-2 gap-4">${rows.map(d=>`<div class="card p-4"><div class="flex justify-between items-center gap-2 mb-3"><div><h3 class="font-bold">${info(d.date)}</h3><p class="text-xs text-slate-400">${CAMS.filter(c=>d[c]).length} of 3 saved</p></div>${all(d,'Mark Entire Day Done')}</div><div class="grid grid-cols-3 gap-2">${CAMS.map(c=>cam(d,c,true)).join('')}</div></div>`).join('')}</div>`;
+  else $('list').innerHTML=`<div class="card overflow-x-auto"><table class="w-full text-sm"><tr class="text-slate-400"><th class="p-2 text-left">Date</th>${CAMS.map(c=>`<th>${NAMES[c]}</th>`).join('')}<th></th></tr>${rows.map(d=>`<tr class="border-t border-slate-800"><td class="p-2">${info(d.date).replace(/ \d{4}$/,'')}</td>${CAMS.map(c=>`<td class="p-1">${cam(d,c)}</td>`).join('')}<td class="p-1 text-right">${all(d,'All')}</td></tr>`).join('')}</table></div>`;
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;const v=b.dataset;
+  if('close' in v){b.closest('dialog').close();return}
+  if(v.filter)S.filter=v.filter;
+  else if(v.view){S.view=v.view;save()}
+  else if(v.cam){const d=S.dates.find(x=>x.date===v.date);d[v.cam]=!d[v.cam];save()}
+  else if(v.day){const d=S.dates.find(x=>x.date===v.day),m=!full(d);CAMS.forEach(c=>d[c]=m);save()}
+  else return;
+  render();
+});
+$('auto').onchange=e=>{S.auto=e.target.checked;save(true);render()};
+$('saveNow').onclick=()=>{save(true);render()};
+$('add').onclick=()=>{$('err').textContent='';$('newDate').value='2027-01-01';$('addDlg').showModal()};
+$('addOk').onclick=()=>{
+  const v=$('newDate').value;
+  if(!v||S.dates.some(d=>d.date===v)){$('err').textContent=v?'This date is already in your list.':'Please select a valid date.';return}
+  S.dates.push({date:v,hall:false,kitchen:false,passage:false});save();$('addDlg').close();render();
+};
+$('reset').onclick=()=>$('resetDlg').showModal();
+$('resetOk').onclick=()=>{S.dates=defaults();S.filter='all';save();$('resetDlg').close();render()};
+$('exp').onclick=async()=>{
+  const filename=`camera-save-tracker-backup-${new Date().toISOString().slice(0,10)}.json`;
+  const data=JSON.stringify({app:'Camera Save Tracker',exportedAt:new Date().toISOString(),autoSave:S.auto,view:S.view,dates:S.dates},null,2);
+  try{
+    const dl=window.claude?await window.claude.use('downloads'):null;
+    if(dl)await dl.save({filename,data});
+    else if(!window.claude){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));a.download=filename;a.click()}
+    else{S.note='Export isn’t available in this view';render()}
+  }catch(e){S.note='Export didn’t finish';render()}
+};
+$('imp').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{if(apply(JSON.parse(await f.text())))save(true);else S.note='Invalid JSON format'}catch(x){S.note='Could not read JSON'}
+  e.target.value='';render();
+};
+render();
+</script>
+</body>
+</html>
